@@ -100,3 +100,58 @@ def evaluate_fast(
                 )
 
     return pd.DataFrame(rows)
+
+
+def evaluate_steps(
+    policy,
+    users: list[User],
+    n_items: int,
+    config: SessionConfig,
+    seeds: Iterable[int] = (0,),
+    batch_size: int = 512,
+) -> pd.DataFrame:
+    """Rating obtenido en cada paso controlado de cada sesión (formato largo).
+
+    Usa las mismas semillas por sesión que `protocolo.evaluar.evaluate`, así
+    que la suma de los ratings de una sesión coincide con su `return`. Sirve
+    para ver si una política se adapta durante la sesión (por ejemplo, con el
+    grupo oculto). Para políticas con `scores_batch` agrupa las sesiones; para
+    el resto corre cada sesión por separado.
+    """
+    if batch_size <= 0:
+        raise ValueError("batch_size debe ser positivo")
+    has_batch = hasattr(policy, "scores_batch")
+    rows: list[dict[str, float]] = []
+
+    for seed in seeds:
+        for start in range(0, len(users), batch_size):
+            chunk = users[start : start + batch_size]
+            rngs = [np.random.default_rng([seed, start + index]) for index in range(len(chunk))]
+            sessions = [Session(user, n_items, config, rng) for user, rng in zip(chunk, rngs)]
+            groups = [session.visible_group for session in sessions]
+            if has_batch:
+                for session in sessions:
+                    policy.reset(session.visible_group, config.horizon)
+                for step in range(config.controlled_steps):
+                    observed = [session.observed() for session in sessions]
+                    scores = np.asarray(
+                        policy.scores_batch([o[0] for o in observed], [o[1] for o in observed], groups),
+                        dtype=np.float64,
+                    )
+                    for index, session in enumerate(sessions):
+                        rating = session.step(choose(scores[index], session.available_mask(), rngs[index]))
+                        rows.append({"user_id": chunk[index].user_id, "group": chunk[index].group,
+                                     "seed": seed, "step": step, "rating": rating})
+            else:
+                for index, session in enumerate(sessions):
+                    policy.reset(session.visible_group, config.horizon)
+                    for step in range(config.controlled_steps):
+                        items_seen, ratings_seen = session.observed()
+                        scores = np.asarray(policy.scores(items_seen, ratings_seen), dtype=np.float64)
+                        rating = session.step(choose(scores, session.available_mask(), rngs[index]))
+                        rows.append({"user_id": chunk[index].user_id, "group": chunk[index].group,
+                                     "seed": seed, "step": step, "rating": rating})
+
+    df = pd.DataFrame(rows)
+    df["hit"] = (df["rating"] >= RELEVANCE_THRESHOLD).astype(float)
+    return df

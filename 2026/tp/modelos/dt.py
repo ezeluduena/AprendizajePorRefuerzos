@@ -135,11 +135,17 @@ class DTPolicy:
 
     def __init__(self, model: DecisionTransformer, target_return: float):
         self.model = model.eval()
-        self.target = float(target_return)
+        self.base_target = float(target_return)
+        self.target = self.base_target
         self.group = model.n_groups
         self.horizon = model.horizon
 
+    def target_for(self, group) -> float:
+        """Retorno pedido para una sesión del grupo `group` (None = oculto)."""
+        return self.base_target
+
     def reset(self, group, horizon):
+        self.target = self.target_for(group)
         self.group = self.model.n_groups if group is None else int(group)
         self.horizon = int(horizon)
 
@@ -188,10 +194,11 @@ class DTPolicy:
             np.stack([np.asarray(x, dtype=np.float64) for x in ratings_seen])
             if t else np.zeros((batch_size, 0), dtype=np.float64)
         )
+        targets = np.array([self.target_for(g) for g in groups], dtype=np.float32)
         rtg = np.empty((batch_size, t + 1), dtype=np.float32)
-        rtg[:, 0] = self.target
+        rtg[:, 0] = targets
         if t:
-            rtg[:, 1:] = self.target - np.cumsum(ratings_arr, axis=1)
+            rtg[:, 1:] = targets[:, None] - np.cumsum(ratings_arr, axis=1)
         items = np.zeros((batch_size, t + 1), dtype=np.int64)
         items[:, :t] = items_arr
         prev = np.zeros((batch_size, t + 1), dtype=np.float32)
@@ -211,3 +218,31 @@ class DTPolicy:
             if len(seen):
                 logits[row, seen] = -np.inf
         return logits
+
+
+class DTGroupTargetPolicy(DTPolicy):
+    """DT con retorno pedido relativo al grupo.
+
+    Con grupo visible pide `targets[grupo]` (por ejemplo, el percentil 90 del
+    retorno de los episodios de train de ese grupo). Con grupo oculto pide
+    `default_target`. Sirve para estudiar si un mismo retorno pedido para
+    todos los grupos implica extrapolar en los grupos con ratings bajos.
+    """
+
+    def __init__(self, model: DecisionTransformer, targets: dict[int, float], default_target: float):
+        super().__init__(model, default_target)
+        self.targets = {int(g): float(v) for g, v in targets.items()}
+
+    def target_for(self, group) -> float:
+        if group is None:
+            return self.base_target
+        return self.targets.get(int(group), self.base_target)
+
+
+def group_return_percentiles(episodes, q: float) -> dict[int, float]:
+    """Percentil `q` del retorno de los episodios (R̂_0) de cada grupo."""
+    returns = episodes.ratings.sum(axis=1)
+    return {
+        int(g): float(np.percentile(returns[episodes.groups == g], q))
+        for g in np.unique(episodes.groups)
+    }

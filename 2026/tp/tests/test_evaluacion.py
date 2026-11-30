@@ -90,3 +90,19 @@ def test_fast_equals_official_fallback_without_batch():
     official = evaluate(FixedPolicyNoBatch(n_items), users, n_items, cfg, seeds=(0,))
     fast = evaluate_fast(FixedPolicyNoBatch(n_items), users, n_items, cfg, seeds=(0,), batch_size=4)
     compare_results(official, fast)
+
+
+def test_steps_sum_to_official_return():
+    from modelos.evaluacion import evaluate_steps
+
+    n_items = 40
+    users = make_users(n_items=n_items)
+    for warmup, visible in ((0, True), (5, False)):
+        config = SessionConfig(horizon=20, warmup=warmup, group_visible=visible)
+        official = evaluate(FixedPolicy(n_items), users, n_items, config, seeds=(0, 1))
+        for policy in (FixedPolicy(n_items), FixedPolicyNoBatch(n_items)):
+            steps = evaluate_steps(policy, users, n_items, config, seeds=(0, 1), batch_size=5)
+            assert steps.groupby(["seed", "user_id"]).size().eq(config.controlled_steps).all()
+            totals = steps.groupby(["seed", "user_id"])["rating"].sum().sort_index()
+            expected = official.set_index(["seed", "user_id"])["return"].sort_index()
+            assert np.allclose(totals.to_numpy(), expected.to_numpy())

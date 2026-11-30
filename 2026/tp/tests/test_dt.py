@@ -119,3 +119,38 @@ def test_policy_scores_batch_matches_scores():
             finite = np.isfinite(single)
             assert np.array_equal(finite, np.isfinite(batched[i]))
             assert np.allclose(single[finite], batched[i][finite], atol=1e-3, rtol=1e-4)
+
+
+def test_group_target_policy_uses_group_target_and_matches_batch():
+    from modelos.dt import DTGroupTargetPolicy
+
+    model = make_model()
+    batch = make_batch()
+    groups = batch["groups"].tolist()
+    targets = {g: 40.0 + 5 * g for g in range(8)}
+    policy = DTGroupTargetPolicy(model, targets, default_target=70.0)
+    policy.reset(None, 20)
+    assert policy.target == 70.0
+    policy.reset(3, 20)
+    assert policy.target == 55.0
+    t = 4
+    items_seen = [batch["items"][i, :t].numpy() for i in range(len(groups))]
+    ratings_seen = [batch["state"][i, 1 : t + 1].numpy() for i in range(len(groups))]
+    batched = policy.scores_batch(items_seen, ratings_seen, groups)
+    for i, group in enumerate(groups):
+        single_policy = DTPolicy(model, target_return=targets[group])
+        single_policy.reset(group, 20)
+        single = single_policy.scores(items_seen[i], ratings_seen[i])
+        finite = np.isfinite(single)
+        assert np.allclose(single[finite], batched[i][finite], atol=1e-3, rtol=1e-4)
+
+
+def test_group_return_percentiles():
+    from modelos.dt import group_return_percentiles
+    from protocolo.datos import Episodes
+
+    ratings = np.array([[1.0] * 20, [2.0] * 20, [5.0] * 20, [4.0] * 20])
+    ep = Episodes(items=np.zeros((4, 20), dtype=np.int64), ratings=ratings,
+                  groups=np.array([0, 0, 1, 1]), user_ids=np.arange(4))
+    p = group_return_percentiles(ep, 50)
+    assert p == {0: 30.0, 1: 90.0}
