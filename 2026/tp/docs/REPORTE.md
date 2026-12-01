@@ -2,7 +2,7 @@
 
 DiploDatos 2026 · Aprendizaje por Refuerzos · Dataset: Netflix (752 ítems, 8 grupos)
 
-> Versión condensada (≈ 6 páginas). El análisis completo, con todas las tablas de validación, está en `REPORTE_extendido.md`; las reglas de selección, verificaciones y uso de IA, en `DECISIONES.md`; los comandos, en `COMANDOS.md`. **Pendientes:** el peso medio de AWR de IQL (sección 3, requiere `historial.csv`) y la bitácora de contribuciones del equipo.
+> Versión condensada (≈ 6 páginas). El análisis completo, con todas las tablas de validación, está en `REPORTE_extendido.md`; las reglas de selección, verificaciones y uso de IA, en `DECISIONES.md`; los comandos, en `COMANDOS.md`. **Pendiente:** la bitácora de contribuciones del equipo.
 
 ## Resumen
 
@@ -43,7 +43,18 @@ Se usa el protocolo común: 20 recomendaciones sin repetición por usuario; la p
 - π por AWR: L_π = E[min(e^{βu}, 100) · (−log π(a|s))].
 - Red objetivo Polyak (0,995).
 
-Cada pérdida actualiza sólo su red, lo que se verifica con un test. Cada red tiene su codificador transformer causal sobre (ítem, rating) previos, más grupo y posición. La recompensa se centra en (r − 3)/2. Selección: 8 arquitecturas y grilla τ ∈ {0,7; 0,9}, β ∈ {3; 10}, γ ∈ {0; 0,9}, con criterio min(normalizado de π, normalizado de máx Q). Resultado: `random` τ = 0,7, β = 3, γ = 0,9; `mixto` τ = 0,9, β = 3, γ = 0. **[Pendiente]** El peso medio de AWR y la fracción de pesos truncados de la última época (`historial.csv`), que indican si π está cerca de behavior cloning.
+Cada pérdida actualiza sólo su red, lo que se verifica con un test. Cada red tiene su codificador transformer causal sobre (ítem, rating) previos, más grupo y posición. La recompensa se centra en (r − 3)/2. Selección: 8 arquitecturas y grilla τ ∈ {0,7; 0,9}, β ∈ {3; 10}, γ ∈ {0; 0,9}, con criterio min(normalizado de π, normalizado de máx Q). Resultado: `random` τ = 0,7, β = 3, γ = 0,9; `mixto` τ = 0,9, β = 3, γ = 0.
+
+**Peso de AWR.** Peso medio exp(βu) y fracción truncada en la última época (10), por semilla (`outputs/iql_historial_subido/`):
+
+| Logs | τ, β, γ | Peso medio (época 10) | Truncado (época 10) | Peso medio (época 1) |
+|---|---|---:|---:|---:|
+| `mixto` (3 semillas) | 0,9; 3; 0 | 0,744 a 0,745 | 0 % | 0,95 a 1,22 |
+| `random` (2 semillas)* | 0,7; 3; 0,9 | 1,216 a 1,217 | 0 % | 2,14 a 2,28 |
+
+\* Estos archivos no vinieron etiquetados. Se atribuyen a `random` porque su peso difiere claramente del de `mixto` y es coherente con su τ más bajo; una de las tres semillas llegó duplicada.
+
+No se trunca ningún peso y la dispersión entre semillas es mínima. Con τ = 0,9, V se ubica cerca del techo de Q entre las acciones registradas, así que la mayoría de las ventajas son negativas y el peso medio queda debajo de 1. Con τ = 0,7, V queda más abajo y el peso medio supera a 1. En los dos casos los pesos están cerca de 1 frente a β = 3: π es behavior cloning con una reponderación suave. Eso es coherente con que π rinda casi igual que el máximo de Q y con que también imite la distribución de los logs.
 
 **γ = 0 frente a γ > 0** (validación, 3 semillas). Con logs `random`, γ = 0,9 mejora a π **sólo con grupo oculto**: +0,029 sin warm-up y +0,014 con warm-up, entre 7 y 10 veces el desvío entre semillas. Con grupo visible la diferencia es nula. Con `mixto`, o en el máximo de Q, no hay efecto. La explicación es que, con γ = 0, Q predice el rating inmediato (bandit contextual). Como el rating no depende de la historia, el único valor futuro de mostrar un ítem es **informativo**: revela algo del grupo. Ese valor sólo existe si el grupo es desconocido.
 
@@ -142,7 +153,7 @@ La diferencia de fondo es "imitar las sesiones que salieron bien" frente a "eleg
 - **Validación con catálogo restringido.** Sirve para comparar configuraciones, no para estimar el rendimiento de test.
 - **Búsqueda acotada.** Se probaron 12 configuraciones del DT y 8 + 8 de IQL; la grilla de IQL usa una semilla por configuración.
 - **Un solo dataset** (Netflix). El entrenamiento con AMP en GPU no es exactamente determinístico: reentrenar puede mover los resultados en el orden del desvío entre semillas.
-- **Pendientes de la entrega:** el peso de AWR (sección 3) y la bitácora de contribuciones.
+- **Pendiente de la entrega:** la bitácora de contribuciones.
 
 ## Referencias
 
