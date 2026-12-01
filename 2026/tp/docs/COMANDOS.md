@@ -7,7 +7,7 @@ Todos los comandos se ejecutan **desde `2026/tp`**, salvo la creación del entor
 | 1. Entorno | `.venv` | — |
 | 2. Tests | Verificación del protocolo y de los modelos | CPU, segundos |
 | 3. Líneas base | Tabla del protocolo en test y en validación | CPU, minutos |
-| 4. Exploración y análisis local | `eda.ipynb`, `analisis_local.ipynb` | CPU, minutos |
+| 4. Exploración y análisis local | `01_eda.ipynb`, `02_analisis_local.ipynb` | CPU, minutos |
 | 5. DT e IQL (búsqueda, 3 semillas, validación) | Checkpoints y CSV de validación | GPU |
 | 6. Experimentos adicionales | γ, return conditioning, curvas por paso | GPU |
 | 7. Test final (una sola vez) | Tablas de test | GPU |
@@ -77,21 +77,21 @@ Otras opciones: `--warmup 0 5`, `--seeds 0 1 2`, `--horizon 20` (son los valores
 ## 4. Exploración y análisis local (CPU)
 
 ```bash
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 eda.ipynb
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 analisis_local.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 01_eda.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 02_analisis_local.ipynb
 ```
 
-`analisis_local.ipynb` necesita las carpetas `outputs/baselines_netflix` y `outputs/baselines_netflix_mixto` del paso 3. Escribe en `outputs/analisis_local/` la verificación de líneas base, la cobertura de los logs, el sesgo de `item_mean` y las curvas por paso de las líneas base.
+`02_analisis_local.ipynb` necesita las carpetas `outputs/baselines_netflix` y `outputs/baselines_netflix_mixto` del paso 3. Escribe en `outputs/analisis_local/` la verificación de líneas base, la cobertura de los logs, el sesgo de `item_mean` y las curvas por paso de las líneas base.
 
 ## 5. Entrenamiento y validación de DT e IQL (GPU)
 
 Cada notebook hace la búsqueda de hiperparámetros, entrena 3 semillas con la configuración elegida y evalúa en validación contra las líneas base ajustadas con los mismos logs. Dejar `RUN_TEST = False`: el test se corre una sola vez en el paso 7.
 
 ```bash
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 dt_gpu.ipynb          # DT, logs random
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 dt_gpu_mixto.ipynb    # DT, logs mixto
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 IQL_gpu.ipynb         # IQL, logs random
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 IQL_gpu_mixto.ipynb   # IQL, logs mixto
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 03_dt_gpu.ipynb          # DT, logs random
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 04_dt_gpu_mixto.ipynb    # DT, logs mixto
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 05_IQL_gpu.ipynb         # IQL, logs random
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 06_IQL_gpu_mixto.ipynb   # IQL, logs mixto
 ```
 
 Salidas: `outputs/dt_gpu_<logs>/` (`hpo/`, `final_gd0.0/seed<k>/`, `final_gd0.3/seed<k>/`, `dt_val_barrido.csv`, `comparacion_val.csv`) e `outputs/iql_gpu_<logs>/` (`hpo/`, `grid/`, `final/seed<k>/`, `iql_val_sesiones.csv`). Cada checkpoint tiene `config.json` e `historial.csv` al lado.
@@ -99,7 +99,7 @@ Salidas: `outputs/dt_gpu_<logs>/` (`hpo/`, `final_gd0.0/seed<k>/`, `final_gd0.3/
 Para correrlos en segundo plano y que no se corten si se cierra la sesión:
 
 ```bash
-nohup jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 dt_gpu.ipynb > logs_dt_gpu.txt 2>&1 &
+nohup jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 03_dt_gpu.ipynb > logs_dt_gpu.txt 2>&1 &
 ```
 
 **Prueba rápida** antes de una corrida larga: cambiar `SMOKE = False` por `SMOKE = True` en la primera celda de código. Usa pocos usuarios y pocos batches, y escribe en `outputs/<modelo>_gpu_smoke/`.
@@ -107,7 +107,7 @@ nohup jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.
 **Reentrenar sólo las configuraciones finales, sin búsqueda** (alternativa reproducible):
 
 ```bash
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 entrenar_finales.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 09_entrenar_finales.ipynb
 ```
 
 Escribe en `outputs/final_local/`. Con AMP en GPU, reentrenar puede dar números levemente distintos (del orden del desvío entre semillas). El test se evalúa con los checkpoints del paso 5, que son los que tienen resultados de validación.
@@ -122,7 +122,7 @@ python -m modelos.entrenamiento --dataset netflix --max-batches 3 --epochs 1 --d
 
 ## 6. Experimentos adicionales en validación (GPU)
 
-`experimentos_gpu.ipynb` usa los checkpoints del paso 5 y los CSV de `outputs/analisis_local/`. Cada sección se activa con su bandera en la primera celda de código:
+`07_experimentos_gpu.ipynb` usa los checkpoints del paso 5 y los CSV de `outputs/analisis_local/`. Cada sección se activa con su bandera en la primera celda de código:
 
 | Bandera | Sección | ¿Entrena? |
 |---|---|---|
@@ -132,7 +132,7 @@ python -m modelos.entrenamiento --dataset netflix --max-batches 3 --epochs 1 --d
 | `RUN_TEST` | Test final (paso 7) | No |
 
 ```bash
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 experimentos_gpu.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 07_experimentos_gpu.ipynb
 ```
 
 Salidas en `outputs/experimentos_gpu/`. Con `SMOKE = True` escribe en `outputs/experimentos_gpu_smoke/`.
@@ -142,25 +142,25 @@ Salidas en `outputs/experimentos_gpu/`. Con `SMOKE = True` escribe en `outputs/e
 Antes, confirmar en `DECISIONES.md` que las configuraciones están congeladas. Después:
 
 ```bash
-sed -i 's/RUN_TEST = False/RUN_TEST = True/' experimentos_gpu.ipynb
-sed -i 's/RUN_GAMMA = True/RUN_GAMMA = False/; s/RUN_STEPS = True/RUN_STEPS = False/' experimentos_gpu.ipynb   # si ya se corrieron
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 experimentos_gpu.ipynb
+sed -i 's/RUN_TEST = False/RUN_TEST = True/' 07_experimentos_gpu.ipynb
+sed -i 's/RUN_GAMMA = True/RUN_GAMMA = False/; s/RUN_STEPS = True/RUN_STEPS = False/' 07_experimentos_gpu.ipynb   # si ya se corrieron
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 07_experimentos_gpu.ipynb
 ```
 
 Dejar `RUN_RC = True` para que también corra el return conditioning en test. Evalúa los 1.600 usuarios de test con los 3 checkpoints de cada modelo, 3 semillas de evaluación y las 4 condiciones, junto con las líneas base ajustadas con los mismos logs. Escribe:
 
-- `outputs/dt_gpu_<logs>/eval/test/` y `outputs/iql_gpu_<logs>/eval/test/`: `sesiones.csv`, `resumen.csv` y `resumen_por_grupo.csv`, que lee `comparacion.ipynb`;
+- `outputs/dt_gpu_<logs>/eval/test/` y `outputs/iql_gpu_<logs>/eval/test/`: `sesiones.csv`, `resumen.csv` y `resumen_por_grupo.csv`, que lee `08_comparacion.ipynb`;
 - `outputs/experimentos_gpu/test_dispersion_semillas_<logs>.csv`: media y desvío entre semillas en test;
 - `outputs/experimentos_gpu/dt_rc_*_test.csv`: return conditioning en test.
 
-El test se corre sólo desde `experimentos_gpu.ipynb`. Dejar `RUN_TEST = False` en `dt_gpu*.ipynb` e `IQL_gpu*.ipynb` para no evaluar test dos veces.
+El test se corre sólo desde `07_experimentos_gpu.ipynb`. Dejar `RUN_TEST = False` en `03_dt_gpu.ipynb`, `04_dt_gpu_mixto.ipynb` e `05_IQL_gpu.ipynb`, `06_IQL_gpu_mixto.ipynb` para no evaluar test dos veces.
 
 ## 8. Consolidación (CPU)
 
 Con `outputs/` completo (si los modelos se entrenaron en otra máquina, copiar esa carpeta):
 
 ```bash
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 comparacion.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 08_comparacion.ipynb
 ```
 
 Escribe en `outputs/comparacion/` las tablas de validación y de test, la dispersión entre semillas, los resultados por grupo y las figuras de return conditioning y de calidad de logs. Con esos archivos se completan los huecos **[TEST]** y **[GPU]** de `REPORTE.md`.
@@ -172,14 +172,14 @@ Escribe en `outputs/comparacion/` las tablas de validación y de test, la disper
 python -m pytest protocolo/tests tests
 python -m protocolo.evaluar --dataset netflix --output outputs/baselines_netflix
 python -m protocolo.evaluar --dataset netflix --logs mixto --output outputs/baselines_netflix_mixto
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 eda.ipynb analisis_local.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 01_eda.ipynb 02_analisis_local.ipynb
 
 # GPU
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 dt_gpu.ipynb dt_gpu_mixto.ipynb IQL_gpu.ipynb IQL_gpu_mixto.ipynb
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 experimentos_gpu.ipynb   # validación (RUN_TEST = False)
-sed -i 's/RUN_TEST = False/RUN_TEST = True/; s/RUN_GAMMA = True/RUN_GAMMA = False/; s/RUN_STEPS = True/RUN_STEPS = False/' experimentos_gpu.ipynb
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 experimentos_gpu.ipynb   # test, una sola vez
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 03_dt_gpu.ipynb 04_dt_gpu_mixto.ipynb 05_IQL_gpu.ipynb 06_IQL_gpu_mixto.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 07_experimentos_gpu.ipynb   # validación (RUN_TEST = False)
+sed -i 's/RUN_TEST = False/RUN_TEST = True/; s/RUN_GAMMA = True/RUN_GAMMA = False/; s/RUN_STEPS = True/RUN_STEPS = False/' 07_experimentos_gpu.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 07_experimentos_gpu.ipynb   # test, una sola vez
 
 # CPU
-jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 comparacion.ipynb
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 08_comparacion.ipynb
 ```

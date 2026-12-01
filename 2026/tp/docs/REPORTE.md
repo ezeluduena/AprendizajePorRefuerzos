@@ -2,6 +2,24 @@
 
 DiploDatos 2026 · Aprendizaje por Refuerzos · Dataset: Netflix (752 ítems, 8 grupos).
 
+## Mapa de la entrega
+
+Los notebooks están numerados en orden de ejecución, desde `2026/tp`. La bitácora (decisiones, verificaciones y uso de IA) está en `DECISIONES.md`.
+
+| Notebook | Qué hace | Consigna | Salidas |
+|---|---|---|---|
+| `01_eda.ipynb` | Exploración de datos: política de registro, grupos y episodios | §1 | — |
+| `02_analisis_local.ipynb` | Líneas base contra el protocolo, cobertura de logs `mixto`, sesgo de `item_mean` (CPU) | §3, §5 | `outputs/analisis_local/` |
+| `03_dt_gpu.ipynb` | DT con logs originales: búsqueda, selección en validación, 3 semillas | §2.1, §2.3 | `outputs/dt_gpu_random/` |
+| `04_dt_gpu_mixto.ipynb` | Igual que 03, con logs `mixto` | §2.1, §5 | `outputs/dt_gpu_mixto/` |
+| `05_IQL_gpu.ipynb` | IQL con logs originales: arquitectura, grilla τ, β, γ, 3 semillas | §2.2, §2.3 | `outputs/iql_gpu_random/` |
+| `06_IQL_gpu_mixto.ipynb` | Igual que 05, con logs `mixto` | §2.2, §5 | `outputs/iql_gpu_mixto/` |
+| `07_experimentos_gpu.ipynb` | γ = 0 frente a γ = 0,9 con 3 semillas, return conditioning, adaptación por paso y test final | §2.2, §3, §4 | `outputs/experimentos_gpu/` |
+| `08_comparacion.ipynb` | Tablas y figuras de este reporte | §3, §4, §5 | `outputs/comparacion/` |
+| `09_entrenar_finales.ipynb` | Receta para reentrenar las configuraciones finales (opcional) | §2.3 | — |
+
+Los notebooks 03–04 y 05–06 tienen el mismo código; sólo cambia `LOGS = "random"` por `LOGS = "mixto"`.
+
 ## Resumen
 
 Comparamos dos algoritmos RL offline, un Decision Transformer (DT) e Implicit Q-Learning (IQL) para recomendar 20 ítems por sesión a partir de logs dados, sin interactuar con usuarios. Con logs uniformes, IQL personaliza cuando el grupo del usuario es visible (0,715 a 0,719 de retorno normalizado en test, contra 0,689 del mejor ranking global) y el DT no (0,681). Con grupo oculto ningún modelo alcanza al ranking global. Con logs de un sistema de recomendación previo, el DT es el que más mejora (+0,046) y pasa a ser competitivo. El DT obtiene casi exactamente el retorno que se le pide, hasta el techo de cada grupo. Ningún modelo supera a las líneas base por grupo, que son casi la política óptima para este generador.
@@ -16,7 +34,7 @@ El objetivo es aprender una política de recomendación sólo con logs (RL offli
 2. El rating depende sólo de (grupo, ítem): las medias de train correlacionan 0,997 con μ y no hay efectos de orden ni saturación. Conocer el grupo es conocer casi todo.
 3. Los grupos poseen una amplia diferencia: rating medio de 2,12 (en grupo 7) a 4,16 (en grupo 4), con ítems de nicho.
 
-**MDP.** El estado s_t es el grupo (o "desconocido"), los ítems mostrados con sus ratings y el paso t. La acción es un ítem no mostrado. La recompensa es su rating, revelado después de mostrarlo. El horizonte es de 20 pasos y el último es terminal. Se evalúa la suma sin descontar. Las trayectorias de train se cortan en episodios de 20 pasos (73.827) y el retorno pendiente R̂_t se calcula dentro del episodio, para que su escala (26 a 97, mediana 65) coincida con la de una sesión evaluada.
+**MDP.** El estado s_t es el grupo, en caso de conocerse, sino es "desconocido", los ítems mostrados con sus ratings y el paso t. La acción es un ítem no mostrado. La recompensa es su rating, revelado después de mostrarlo. El horizonte es de 20 pasos y el último es terminal. Se evalúa la suma sin descontar. Las trayectorias de train se cortan en episodios de 20 pasos (73.827) y el retorno pendiente R̂_t se calcula dentro del episodio, para que su escala (26 a 97, mediana 65) coincida con la de una sesión evaluada.
 
 ## 2. Protocolo
 
@@ -149,8 +167,6 @@ La diferencia de fondo es "imitar las sesiones que salieron bien" frente a "eleg
 - **Validación con catálogo restringido.** Sirve para comparar configuraciones, no para estimar el rendimiento de test.
 - **Búsqueda acotada.** Se probaron 12 configuraciones del DT y 8 + 8 de IQL; la grilla de IQL usa una semilla por configuración.
 - **Un solo dataset** (Netflix). El entrenamiento con AMP en GPU no es exactamente determinístico: reentrenar puede mover los resultados en el orden del desvío entre semillas.
-- **Pendiente de la entrega:** la bitácora de contribuciones.
-
 ## Referencias
 
 - Chen, L. et al. (2021). *Decision Transformer: Reinforcement Learning via Sequence Modeling.* NeurIPS.
