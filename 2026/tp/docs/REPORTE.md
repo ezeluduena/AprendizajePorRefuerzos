@@ -1,22 +1,20 @@
 # Decision Transformer e IQL para recomendaciones offline
 
-DiploDatos 2026 · Aprendizaje por Refuerzos · Dataset: Netflix (752 ítems, 8 grupos)
-
-> Versión condensada (≈ 6 páginas). El análisis completo, con todas las tablas de validación, está en `REPORTE_extendido.md`; las reglas de selección, verificaciones y uso de IA, en `DECISIONES.md`; los comandos, en `COMANDOS.md`. **Pendiente:** la bitácora de contribuciones del equipo.
+DiploDatos 2026 · Aprendizaje por Refuerzos · Dataset: Netflix (752 ítems, 8 grupos).
 
 ## Resumen
 
-Comparamos un Decision Transformer (DT) e Implicit Q-Learning (IQL) para recomendar 20 ítems por sesión a partir de logs, sin interactuar con usuarios. Con logs uniformes, IQL personaliza cuando el grupo del usuario es visible (0,715 a 0,719 de retorno normalizado en test, contra 0,689 del mejor ranking global) y el DT no (0,681). Con grupo oculto ningún modelo alcanza al ranking global. Con logs de un sistema previo informado, el DT es el que más mejora (+0,046) y pasa a ser competitivo. El DT obtiene casi exactamente el retorno que se le pide, hasta el techo de cada grupo. Ningún modelo supera a las líneas base por grupo, que son casi la política óptima para este generador.
+Comparamos dos algoritmos RL offline, un Decision Transformer (DT) e Implicit Q-Learning (IQL) para recomendar 20 ítems por sesión a partir de logs dados, sin interactuar con usuarios. Con logs uniformes, IQL personaliza cuando el grupo del usuario es visible (0,715 a 0,719 de retorno normalizado en test, contra 0,689 del mejor ranking global) y el DT no (0,681). Con grupo oculto ningún modelo alcanza al ranking global. Con logs de un sistema de recomendación previo, el DT es el que más mejora (+0,046) y pasa a ser competitivo. El DT obtiene casi exactamente el retorno que se le pide, hasta el techo de cada grupo. Ningún modelo supera a las líneas base por grupo, que son casi la política óptima para este generador.
 
 ## 1. Problema, datos y MDP
 
-El objetivo es aprender una política de recomendación sólo con logs (RL offline). El **DT** (Chen et al., 2021) predice la acción condicionada al retorno deseado; **IQL** (Kostrikov et al., 2022) estima V y Q sin evaluar acciones fuera de los datos y extrae la política por regresión ponderada por ventaja.
+El objetivo es aprender una política de recomendación sólo con logs (RL offline). El **DT** predice la acción condicionada al retorno deseado. **IQL** estima V y Q sin evaluar acciones fuera de los datos y extrae la política por regresión ponderada por ventaja.
 
-**Datos.** Son sintéticos: cada usuario pertenece a uno de 8 grupos y su rating se sortea alrededor de μ[grupo, ítem]. Train tiene 16.000 usuarios (25 a 200 ítems cada uno); test, 1.600 usuarios nuevos con rating para todo el catálogo. La partición train/validación es por usuario (90/10, estratificada por grupo). La exploración mostró tres hechos que condicionan todo lo demás:
+**Datos.** Son sintéticos: cada usuario pertenece a uno de 8 grupos y su rating se sortea alrededor de μ[grupo, ítem]. Train tiene 16.000 usuarios (25 a 200 ítems cada uno). Test 1.600 usuarios nuevos con rating para todo el catálogo. La partición train/validación es por usuario (90/10, estratificada por grupo). La exploración mostró tres hechos que condicionan todo lo demás:
 
 1. La política de registro es uniforme: el rating no cambia con la posición (Spearman −0,003) y la frecuencia de un ítem no se relaciona con su calidad (Pearson −0,04). Una trayectoria buena es suerte, no estrategia.
 2. El rating depende sólo de (grupo, ítem): las medias de train correlacionan 0,997 con μ y no hay efectos de orden ni saturación. Conocer el grupo es conocer casi todo.
-3. Los grupos difieren mucho: rating medio de 2,12 (grupo 7) a 4,16 (grupo 4), con ítems de nicho.
+3. Los grupos poseen una amplia diferencia: rating medio de 2,12 (en grupo 7) a 4,16 (en grupo 4), con ítems de nicho.
 
 **MDP.** El estado s_t es el grupo (o "desconocido"), los ítems mostrados con sus ratings y el paso t. La acción es un ítem no mostrado. La recompensa es su rating, revelado después de mostrarlo. El horizonte es de 20 pasos y el último es terminal. Se evalúa la suma sin descontar. Las trayectorias de train se cortan en episodios de 20 pasos (73.827) y el retorno pendiente R̂_t se calcula dentro del episodio, para que su escala (26 a 97, mediana 65) coincida con la de una sesión evaluada.
 
@@ -32,7 +30,7 @@ Se usa el protocolo común: 20 recomendaciones sin repetición por usuario; la p
 
 ## 3. Modelos
 
-**DT.** Tres tokens por paso (R̂_t, s_t, a_t) intercalados; s_t suma el embedding del grupo y el rating previo. Tres capas transformer pre-norm con máscara causal. Las logits de a_t salen **de la salida del token s_t** (que ve R̂_≤t, s_≤t, a_<t, pero no a_t), multiplicada por la tabla de embeddings de ítems. Un test (`check_no_leak`) verifica que alterar a_t y todo lo posterior no cambia las logits del paso t. Los ítems ya mostrados se enmascaran en la pérdida y en la política. Al evaluar, R̂_t = objetivo − ratings revelados (incluido el warm-up). Se eligió entre 12 configuraciones **con el protocolo**, no con la pérdida: la cross-entropy de validación (6,58 contra log 752 = 6,62) no ordenaba las configuraciones. Final: d_model 128, 4 cabezas, 3 capas, dropout 0,2, retorno pedido 97 (máximo de train).
+**DT.** Tres tokens por paso (R̂_t, s_t, a_t) intercalados; s_t suma el embedding del grupo y el rating previo. Tres capas transformer pre-norm con máscara causal. Las logits de a_t salen **de la salida del token s_t** (que ve R̂_≤t, s_≤t, a_<t, pero no a_t), multiplicada por la tabla de embeddings de ítems. Un test (`check_no_leak`) verifica que alterar a_t y todo lo posterior no cambia las logits del paso t. Los ítems ya mostrados se enmascaran en la pérdida y en la política. Al evaluar, R̂_t = objetivo − ratings revelados (incluido el warm-up). Se eligió entre 12 configuraciones **con el protocolo**, no con la pérdida: la cross-entropy de validación (6,58 contra log 752 = 6,62) no ordenaba las configuraciones. Final: d_model 128, 4 cabezas, 3 capas, dropout 0,2, retorno pedido 97 (máximo de train). Dentro de cada corrida, `train_dt` conserva la época de menor cross-entropy de validación, mientras que IQL usa la última época: la configuración se eligió con el protocolo, pero la época del checkpoint del DT se eligió por pérdida. Es una diferencia de criterio declarada.
 
 **Grupo oculto.** Se comparó entrenar sin dropout de grupo (gd = 0) contra ocultarlo en el 30 % de los episodios (gd = 0,3). La regla fijada de antemano (mejor promedio sobre las 4 condiciones) eligió **gd = 0**, que gana también con grupo oculto (0,550 contra 0,536 en validación). Con gd = 0 el token "desconocido" no se entrena y queda cerca de cero, lo que deja al modelo en un promedio entre grupos; gd = 0,3 quita señal al 30 % de los ejemplos y empeora también con grupo visible (0,564 contra 0,588).
 
@@ -45,14 +43,12 @@ Se usa el protocolo común: 20 recomendaciones sin repetición por usuario; la p
 
 Cada pérdida actualiza sólo su red, lo que se verifica con un test. Cada red tiene su codificador transformer causal sobre (ítem, rating) previos, más grupo y posición. La recompensa se centra en (r − 3)/2. Selección: 8 arquitecturas y grilla τ ∈ {0,7; 0,9}, β ∈ {3; 10}, γ ∈ {0; 0,9}, con criterio min(normalizado de π, normalizado de máx Q). Resultado: `random` τ = 0,7, β = 3, γ = 0,9; `mixto` τ = 0,9, β = 3, γ = 0.
 
-**Peso de AWR.** Peso medio exp(βu) y fracción truncada en la última época (10), por semilla (`outputs/iql_historial_subido/`):
+**Peso de AWR.** Peso medio exp(βu) y fracción truncada en la última época (10), por semilla (`outputs/iql_gpu_<logs>/final/seed{0,1,2}/historial.csv`):
 
 | Logs | τ, β, γ | Peso medio (época 10) | Truncado (época 10) | Peso medio (época 1) |
 |---|---|---:|---:|---:|
 | `mixto` (3 semillas) | 0,9; 3; 0 | 0,744 a 0,745 | 0 % | 0,95 a 1,22 |
-| `random` (2 semillas)* | 0,7; 3; 0,9 | 1,216 a 1,217 | 0 % | 2,14 a 2,28 |
-
-\* Estos archivos no vinieron etiquetados. Se atribuyen a `random` porque su peso difiere claramente del de `mixto` y es coherente con su τ más bajo; una de las tres semillas llegó duplicada.
+| `random` (3 semillas) | 0,7; 3; 0,9 | 1,214 a 1,217 | 0 % | 2,14 a 2,28 |
 
 No se trunca ningún peso y la dispersión entre semillas es mínima. Con τ = 0,9, V se ubica cerca del techo de Q entre las acciones registradas, así que la mayoría de las ventajas son negativas y el peso medio queda debajo de 1. Con τ = 0,7, V queda más abajo y el peso medio supera a 1. En los dos casos los pesos están cerca de 1 frente a β = 3: π es behavior cloning con una reponderación suave. Eso es coherente con que π rinda casi igual que el máximo de Q y con que también imite la distribución de los logs.
 
@@ -132,7 +128,7 @@ El desvío entre semillas de los modelos es ≤ 0,004 y el IC 95 % por usuario, 
 - **`popularity` hereda el conocimiento del sistema anterior.** La correlación entre apariciones y calidad pasa de −0,02 a 0,83.
 - **`item_mean` empeora por sesgo de selección.** Cada ítem se mostró sobre todo a los grupos que lo valoran, así que su media observada sobrestima la poblacional (+0,14, más en ítems de nicho). Condicionar por grupo elimina ese sesgo: `group_mean` y `group_posterior` no cambian.
 - **Los dos modelos superan al sistema que generó sus datos** (0,727 a 0,736 contra 0,593 visible): aprenden qué ítems funcionan sin heredar la temperatura ni la exploración.
-- **El DT es el que más gana.** Con logs uniformes las sesiones buenas son suerte; con `mixto`, las de ε = 0 son una estrategia, y pedir un retorno alto selecciona justo esas. Con grupo oculto pasa a ser el mejor modelo (0,685, sobre `item_mean` y `popularity`), aunque sigue debajo de `group_posterior`.
+- **El DT tiene muy buena performance.** Con logs uniformes las sesiones buenas son suerte; con `mixto`, las de ε = 0 son una estrategia, y pedir un retorno alto selecciona justo esas. Con grupo oculto pasa a ser el mejor modelo (0,685): supera a `item_mean` (0,672) y empata con `popularity` (0,688, diferencia dentro del IC), aunque sigue debajo de `group_posterior`.
 - **IQL gana menos con grupo visible** porque ya estimaba el valor de todos los ítems con logs uniformes. Gana más con grupo oculto, consistente con que π también imita la distribución de los logs, que ahora favorece ítems buenos.
 
 ## 7. Comparación razonada DT frente a IQL
