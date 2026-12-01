@@ -1,0 +1,235 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands,es-tabla]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=1.9cm,columnsep=0.6cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.1}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{0pt}
+\newcommand{\m}{$-$}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\Rhat}{\hat{R}}
+
+\title{\textbf{Decision Transformer e IQL para recomendaciones offline}}
+\author{Equipo [completar] \\ \small DiploDatos 2026 · Aprendizaje por Refuerzos · Dataset Netflix (752 ítems, 8 grupos)}
+\date{}
+
+\begin{document}
+\twocolumn[
+\maketitle
+\begin{abstract}
+Comparamos un Decision Transformer (DT) e Implicit Q-Learning (IQL) para recomendar 20 ítems por sesión a partir de logs, sin interactuar con usuarios. Con logs uniformes, IQL personaliza cuando el grupo del usuario es visible (0,715--0,719 de retorno normalizado en test, contra 0,689 del mejor ranking global) y el DT no (0,681). Con el grupo oculto ningún modelo alcanza al ranking global. Con logs de un sistema previo informado, el DT es el que más mejora (+0,046) y se vuelve competitivo. El DT obtiene casi exactamente el retorno pedido, hasta el techo de cada grupo. Ningún modelo supera a las líneas base por grupo, que son casi la política óptima de este generador.
+\end{abstract}
+\vspace{0.8em}
+]
+
+\section{Problema, datos y MDP}
+El objetivo es aprender una política de recomendación sólo con logs (RL offline). El DT~\cite{chen2021} predice la acción condicionada al retorno deseado; IQL~\cite{kostrikov2022} estima $V$ y $Q$ sin evaluar acciones fuera de los datos y extrae la política por regresión ponderada por ventaja~\cite{peng2019}.
+
+\textbf{Datos.} Son sintéticos: cada usuario pertenece a uno de 8 grupos y su rating se sortea alrededor de $\mu[\text{grupo},\text{ítem}]$. Train tiene 16.000 usuarios (25 a 200 ítems); test, 1.600 usuarios nuevos con rating para todo el catálogo. La partición train/validación es por usuario (90/10, estratificada). La exploración mostró tres hechos:
+\begin{enumerate}
+\item El registro es uniforme: el rating no cambia con la posición (Spearman \m0,003) y la frecuencia de un ítem no se relaciona con su calidad (Pearson \m0,04). Una trayectoria buena es suerte, no estrategia.
+\item El rating depende sólo de (grupo, ítem): las medias de train correlacionan 0,997 con $\mu$, sin efectos de orden. Conocer el grupo es conocer casi todo.
+\item Los grupos difieren mucho: rating medio de 2,12 (grupo 7) a 4,16 (grupo 4), con ítems de nicho.
+\end{enumerate}
+
+\textbf{MDP.} El estado $s_t$ es el grupo (o ``desconocido''), los ítems mostrados con sus ratings y el paso $t$. La acción es un ítem no mostrado; la recompensa, su rating, revelado después de mostrarlo. El horizonte es 20 y el último paso es terminal; se evalúa la suma sin descontar. Las trayectorias de train se cortan en 73.827 episodios de 20 pasos y $\Rhat_t$ se calcula dentro del episodio, para que su escala (26 a 97, mediana 65) coincida con la evaluada.
+
+
+
+\section{Protocolo}
+Se usa el protocolo común: 20 recomendaciones sin repetición; la política puntúa los ítems y el protocolo elige el máximo entre los no mostrados.
+\begin{itemize}
+\item \textbf{Métrica:} retorno normalizado \[ \tilde G = \frac{G-G_{\text{azar}}}{G_{\text{oráculo}}-G_{\text{azar}}}, \] donde $G_{\text{azar}}$ es 20 veces el rating medio del usuario y $G_{\text{oráculo}}$ la suma de sus 20 mejores ratings; 0 es azar y 1 óptimo. Secundarias: hit rate (rating $\geq 4$) y NDCG@10.
+\item \textbf{Condiciones:} grupo visible, oculto (cold-start) y warm-up de 5 ítems al azar (w5; se cuentan los 15 pasos de la política).
+\item \textbf{Incertidumbre:} IC 95\,\% por usuario (evaluación) y desvío entre 3 semillas de entrenamiento. Una diferencia menor que ese desvío no cuenta como mejora.
+\item \textbf{Selección:} todo hiperparámetro, retorno pedido, $\tau$, $\beta$ y $\gamma$ se eligió en validación (400 usuarios, catálogo restringido a sus $\sim$112 ítems). Test (catálogo completo, $3\times3$ semillas) se corrió una sola vez. Validación y test no se comparan entre sí.
+\item \textbf{Líneas base:} \code{random}; \code{popularity}; \code{item\_mean} (mejor ranking global); \code{group\_mean} (media del grupo visible); \code{group\_posterior} (infiere el grupo, bayesiano). Las dos últimas son casi óptimas para este generador: son el techo práctico. Reproducen la tabla del protocolo con diferencia máxima de 0,005.
+\end{itemize}
+
+\begin{table}[!t]
+\centering\small
+\caption{Normalizado en test, logs \code{random}. $\pm$: desvío entre semillas. IC 95\,\% por usuario: $\pm$0,004--0,005.}
+\label{tab:random}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{w0} & \multicolumn{2}{c}{w5} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Política & oculto & visible & oculto & visible \\
+\midrule
+\code{random} & 0,003 & \m0,002 & 0,000 & \m0,001 \\
+\code{popularity} & \m0,058 & \m0,058 & \m0,117 & \m0,117 \\
+\code{item\_mean} & 0,689 & 0,689 & 0,705 & 0,705 \\
+\code{group\_mean} & 0,689 & \textbf{0,742} & 0,705 & \textbf{0,749} \\
+\code{group\_post.} & \textbf{0,707} & \textbf{0,742} & \textbf{0,729} & \textbf{0,749} \\
+\midrule
+DT & 0,666 & 0,681 & 0,685 & 0,699 \\
+ & {\scriptsize$\pm$0,012} & {\scriptsize$\pm$0,011} & {\scriptsize$\pm$0,008} & {\scriptsize$\pm$0,008} \\
+IQL $\pi$ & 0,634 & 0,715 & 0,689 & 0,725 \\
+ & {\scriptsize$\pm$0,007} & {\scriptsize$\pm$0,002} & {\scriptsize$\pm$0,003} & {\scriptsize$\pm$0,003} \\
+IQL $\max Q$ & 0,639 & 0,719 & 0,691 & 0,729 \\
+ & {\scriptsize$\pm$0,005} & {\scriptsize$\pm$0,003} & {\scriptsize$\pm$0,003} & {\scriptsize$\pm$0,001} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[!t]
+\centering\small
+\caption{Retorno pedido frente a obtenido en test, logs \code{random}, w0.}
+\label{tab:rc}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccccccc}
+\toprule
+Pedido & 46 (p10) & 57 (p25) & 65 (p50) & 73 (p75) & 81 (p90) & 89 (p99) & \textbf{97 (máx.)} & 110 & 125 \\
+\midrule
+Obtenido (visible) & 47,9 & 57,4 & 65,0 & 72,9 & 80,1 & 85,9 & \textbf{88,2} & 88,3 & 88,3 \\
+Normalizado (visible) & \m0,606 & \m0,340 & \m0,108 & 0,140 & 0,378 & 0,585 & \textbf{0,681} & 0,688 & 0,687 \\
+Normalizado (oculto) & \m0,564 & \m0,322 & \m0,094 & 0,156 & 0,391 & 0,582 & \textbf{0,666} & 0,672 & 0,676 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Modelos}
+\textbf{DT.} Tres tokens por paso ($\Rhat_t, s_t, a_t$) intercalados; $s_t$ suma el embedding del grupo y el rating previo. Tres capas transformer pre-norm con máscara causal. Las logits de $a_t$ salen \emph{de la salida del token $s_t$}, que ve $\Rhat_{\le t}, s_{\le t}, a_{<t}$ pero no $a_t$, multiplicada por la tabla de embeddings de ítems. El test \code{check\_no\_leak} verifica que alterar $a_t$ y todo lo posterior no cambia las logits del paso $t$. Los ítems ya mostrados se enmascaran en pérdida y política. Al evaluar, $\Rhat_t$ es el objetivo menos los ratings revelados (incluido el warm-up). Se eligió entre 12 configuraciones \emph{con el protocolo}: la cross-entropy de validación (6,58 contra $\log 752 = 6{,}62$) no las ordenaba. Final: $d=128$, 4 cabezas, 3 capas, dropout 0,2, retorno pedido 97 (máximo de train).
+
+\textbf{Grupo oculto.} La regla fijada de antemano (mejor promedio en las 4 condiciones) eligió no ocultar el grupo en entrenamiento ($gd=0$) frente a ocultarlo en el 30\,\% de los episodios ($gd=0{,}3$). $gd=0$ gana también con grupo oculto (0,550 contra 0,536 en validación): el token ``desconocido'' queda cerca de cero y deja al modelo en un promedio entre grupos, mientras que $gd=0{,}3$ quita señal y empeora también con grupo visible (0,564 contra 0,588).
+
+\textbf{IQL.} Con $u=\bar Q(s,a)-V(s)$ y $\bar Q$ la red objetivo (Polyak, 0,995):
+\begin{align*}
+L_V &= \mathbb{E}\left[\,|\tau-\mathbb{1}(u<0)|\,u^2\right],\\
+L_Q &= \mathbb{E}\left[(r+\gamma(1-d)V(s')-Q(s,a))^2\right],\\
+L_\pi &= \mathbb{E}\left[\min(e^{\beta u},100)\,(-\log\pi(a\mid s))\right].
+\end{align*}
+Cada pérdida actualiza sólo su red (verificado con un test); cada red tiene su codificador causal sobre los pares (ítem, rating) previos, más grupo y posición. La recompensa se centra en $(r-3)/2$. Selección: 8 arquitecturas y grilla $\tau\in\{0{,}7;0{,}9\}$, $\beta\in\{3;10\}$, $\gamma\in\{0;0{,}9\}$, con criterio: el mínimo entre el normalizado de $\pi$ y el de $\max Q$. Resultado: \code{random} $\tau=0{,}7,\beta=3,\gamma=0{,}9$; \code{mixto} $\tau=0{,}9,\beta=3,\gamma=0$. \textbf{[Pendiente]} Peso medio de AWR y fracción truncada en la última época, que indican si $\pi$ está cerca de behavior cloning.
+
+\textbf{$\gamma=0$ frente a $\gamma>0$} (validación, 3 semillas). Con logs \code{random}, $\gamma=0{,}9$ mejora a $\pi$ \emph{sólo con grupo oculto}: +0,029 (w0) y +0,014 (w5), de 7 a 10 veces el desvío entre semillas. Con grupo visible, con \code{mixto} o en el máximo de $Q$ no hay efecto. Con $\gamma=0$, $Q$ predice el rating inmediato (bandit contextual). Como el rating no depende de la historia, el único valor futuro de mostrar un ítem es \emph{informativo}: revela algo del grupo. Ese valor sólo existe si el grupo es desconocido.
+
+\textbf{$\pi$ frente a $\max Q$.} Rinden casi igual porque no hay acciones fuera del soporte. Con logs uniformes cada ítem aparece $\sim$2.000 veces; con \code{mixto} la cobertura se concentra (Gini 0,01 $\to$ 0,34), pero el ítem menos visto aparece 807 veces.
+
+\begin{table*}[!t]
+\centering\small
+\caption{Normalizado en test con logs \code{mixto} y cambio respecto de logs \code{random} ($\Delta$). Desvío entre semillas de los modelos $\leq$ 0,004; IC 95\,\% por usuario $\pm$0,004--0,006.}
+\label{tab:mixto}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc|cccc}
+\toprule
+ & \multicolumn{4}{c|}{Normalizado (\code{mixto})} & \multicolumn{4}{c}{$\Delta$ = \code{mixto} $-$ \code{random}} \\
+Política & w0 ocul. & w0 vis. & w5 ocul. & w5 vis. & w0 ocul. & w0 vis. & w5 ocul. & w5 vis. \\
+\midrule
+\code{popularity} & 0,688 & 0,688 & 0,704 & 0,704 & +0,746 & +0,746 & +0,821 & +0,821 \\
+\code{item\_mean} & 0,672 & 0,672 & 0,695 & 0,695 & \m0,017 & \m0,017 & \m0,010 & \m0,010 \\
+\code{group\_mean} & 0,672 & \textbf{0,741} & 0,695 & \textbf{0,750} & \m0,017 & \m0,001 & \m0,010 & +0,001 \\
+\code{group\_posterior} & \textbf{0,705} & \textbf{0,741} & \textbf{0,727} & \textbf{0,750} & \m0,002 & \m0,001 & \m0,002 & +0,001 \\
+Sistema anterior ($\varepsilon=0$) & 0,543 & 0,593 & 0,545 & 0,595 & & & & \\
+\midrule
+DT & 0,685 & 0,727 & 0,699 & 0,740 & +0,019 & \textbf{+0,046} & +0,014 & +0,041 \\
+IQL $\pi$ & 0,665 & 0,734 & 0,698 & 0,744 & \textbf{+0,031} & +0,019 & +0,009 & +0,019 \\
+IQL $\max Q$ & 0,671 & 0,736 & 0,697 & 0,745 & +0,032 & +0,017 & +0,006 & +0,016 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Resultados en test}
+
+
+La Tabla~\ref{tab:random} resume test con logs uniformes.
+\begin{itemize}
+\item \textbf{Con grupo visible, sólo IQL personaliza:} supera a \code{item\_mean} por $\sim$10 veces el desvío entre semillas y queda a 0,02--0,03 de \code{group\_mean}. El DT queda debajo de \code{item\_mean}. Hit rate (w0 visible): \code{group\_mean} 0,918, IQL 0,907, \code{item\_mean} 0,894, DT 0,889.
+\item \textbf{Con grupo oculto ningún modelo alcanza a \code{item\_mean}.} El DT (0,666) se defiende mejor que IQL (0,634--0,639). Sin información, el primer ranking es peor que el global (hit rate de $\pi$: 0,845 contra 0,894).
+\item \textbf{El warm-up achica la brecha} con grupo oculto (0,685--0,691 contra 0,705).
+\item \textbf{Ninguno infiere el grupo durante la sesión.} En validación, con grupo oculto, \code{group\_posterior} le saca a \code{item\_mean} 0,04 de rating medio en los pasos 0--9 y 0,10 en los 10--19; DT e IQL arrancan 0,05 por debajo y en la segunda mitad apenas lo alcanzan ($\pi$ +0,026, coherente con el efecto de $\gamma$).
+\end{itemize}
+No superar a las líneas base por grupo es lo esperable: calculan la política codiciosa óptima con 1,6\,M interacciones (y el posterior, con el modelo gaussiano correcto), mientras que los modelos deben aprenderla desde episodios ruidosos, con objetivos que no son exactamente ``elegir el máximo de $\mu$''.
+
+\section{Return conditioning}
+Con el DT primario y todo lo demás fijo, se varía el retorno pedido (percentiles 10--99 de los episodios de train, el máximo y dos valores de extrapolación) y se mide el obtenido (w0, 3 semillas). Tablas~\ref{tab:rc} y~\ref{tab:rcg}.
+
+
+
+\begin{table}[!t]
+\centering\small
+\caption{Retorno obtenido por grupo en test (logs \code{random}, grupo visible).}
+\label{tab:rcg}
+\setlength{\tabcolsep}{1.8pt}\footnotesize
+\begin{tabular}{lcccccccc}
+\toprule
+Pedido & g0 & g1 & g2 & g3 & g4 & g5 & g6 & g7 \\
+\midrule
+46 & 47,3 & 46,1 & 46,1 & 46,1 & \textbf{59,2} & 46,2 & 45,9 & 46,2 \\
+65 & 64,8 & 65,0 & 65,0 & 65,1 & 65,4 & 65,0 & 64,8 & 65,3 \\
+81 & 80,6 & 80,9 & 81,0 & 80,4 & 80,7 & 80,9 & 80,9 & \textbf{75,1} \\
+97 & 93,5 & 91,2 & 86,6 & 84,4 & 94,7 & 89,0 & 90,8 & 75,4 \\
+125 & 94,2 & 91,4 & 86,2 & 84,6 & 95,3 & 88,8 & 90,6 & 75,3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+\item \textbf{El DT obtiene casi exactamente lo que pide, en cada grupo, hasta el techo del grupo.} Pedir 65 da 64,8--65,4 en los 8 grupos. El techo es $\sim$75 en el grupo 7, $\sim$84 en el 3 y $\sim$95 en el 4; también hay un piso (el grupo 4 no baja de $\sim$59). La curva agregada, que se aplana desde el p75, es el promedio de 8 diagonales cortadas a distinta altura.
+\item \textbf{Pedir poco da recomendaciones peores que el azar} (\m0,61): el modelo aprendió qué ítems aparecen en las sesiones malas. El control funciona en las dos direcciones.
+\item \textbf{No extrapola:} 110 y 125 dan lo mismo que 97. Lo óptimo es pedir el máximo visto; con \code{mixto}, 95, 97 y 99 empatan (0,722--0,727 visible).
+\item \textbf{Retorno relativo al grupo.} Pedir a cada grupo un percentil de sus propios episodios empeora mucho con \code{random} (p99 del grupo: 0,405 contra 0,588 en validación). Ese percentil refleja sesiones al azar y queda debajo de lo alcanzable, y el DT lo cumple. Como pedir por encima del techo no cuesta nada, conviene pedir alto para todos. Con \code{mixto} mejora apenas (0,643 contra 0,632) y no se adoptó.
+\end{itemize}
+
+\section{Calidad de los logs}
+Los logs \code{mixto} vienen de un sistema anterior que conoce el grupo, muestrea con $\mathrm{softmax}(\text{media del grupo}/0{,}25)$ y explora con $\varepsilon\in\{0;0{,}25;0{,}5;1\}$ por sesión. El retorno medio por episodio sube de 64,3 a 74,6. Modelos y líneas base se reentrenaron con estos logs (Tabla~\ref{tab:mixto}).
+
+
+
+\begin{itemize}
+\item \textbf{\code{popularity} hereda el conocimiento del sistema anterior:} la correlación entre apariciones y calidad pasa de \m0,02 a 0,83.
+\item \textbf{\code{item\_mean} empeora por sesgo de selección.} Cada ítem se mostró sobre todo a los grupos que lo valoran, y su media observada sobrestima la poblacional (+0,14, más en ítems de nicho). Condicionar por grupo elimina el sesgo.
+\item \textbf{Los modelos superan al sistema que generó sus datos} (0,727--0,736 contra 0,593 visible): aprenden qué funciona sin heredar temperatura ni exploración.
+\item \textbf{El DT es el que más gana.} Con logs uniformes las sesiones buenas son suerte; con \code{mixto}, las de $\varepsilon=0$ son una estrategia, y pedir un retorno alto selecciona justo esas. Con grupo oculto pasa a ser el mejor modelo (0,685), aunque sigue debajo de \code{group\_posterior}.
+\item \textbf{IQL gana menos con grupo visible}, porque ya estimaba el valor de todos los ítems. Gana más con grupo oculto, consistente con que $\pi$ también imita la distribución de los logs, que ahora favorece ítems buenos.
+\end{itemize}
+
+\section{Comparación razonada DT frente a IQL}
+\begin{table}[!t]
+\centering\footnotesize
+\caption{Comparación cualitativa (números de test).}
+\label{tab:cmp}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.45cm}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{2.9cm}}
+\toprule
+ & DT & IQL \\
+\midrule
+Aprende & $P(a \mid \Rhat, \text{historia})$ & $V$, $Q$ y $\pi$ que favorece acciones mejores que el promedio \\
+Mejora sobre logs & Sólo si hay trayectorias mejores que seleccionar por retorno & Estado por estado, combinando trozos de trayectorias \\
+Logs uniformes & Debajo de \code{item\_mean} (visible); mejor que IQL (oculto) & Personaliza (visible); peor con grupo oculto \\
+Logs informados & +0,046 visible & +0,019 visible, +0,031 oculto \\
+Riesgo & Retorno pedido fuera del soporte (acá se satura) & Extrapolación de $\max Q$ (acá no aparece) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La diferencia de fondo es ``imitar las sesiones que salieron bien'' frente a ``elegir en cada estado la acción mejor que el promedio'' (Tabla~\ref{tab:cmp}). Con registro uniforme, una trayectoria de retorno alto contiene sobre todo información sobre \emph{qué ítems son buenos para el grupo}, no sobre una secuencia. IQL la extrae directamente con $Q$; el DT, de forma indirecta y ruidosa. Cuando los logs vienen de una política informada, la sesión buena sí codifica una estrategia y el DT alcanza a IQL. Ninguno aprende lo que hace \code{group\_posterior}: usar unos pocos ratings sobre ítems discriminantes para identificar el grupo. Ese patrón está diluido en logs aleatorios y ninguna pérdida lo premia explícitamente.
+
+\section{Límites}
+\begin{itemize}
+\item \textbf{Datos sintéticos sin efectos de orden:} el valor de la secuencia es sólo informativo. Con saturación o abandono, $\gamma>0$ y el modelado secuencial tendrían más para aprender.
+\item \textbf{Validación con catálogo restringido:} compara configuraciones, no estima test.
+\item \textbf{Búsqueda acotada:} 12 configuraciones del DT y 8+8 de IQL; la grilla de IQL usa una semilla por configuración.
+\item \textbf{Un solo dataset} (Netflix). AMP en GPU no es determinístico: reentrenar mueve los resultados en el orden del desvío entre semillas.
+\item \textbf{Pendientes:} peso de AWR (Sección~3) y bitácora de contribuciones.
+\end{itemize}
+
+\small
+\begin{thebibliography}{9}
+\bibitem{chen2021} L.~Chen et~al. Decision Transformer: Reinforcement Learning via Sequence Modeling. \emph{NeurIPS}, 2021.
+\bibitem{kostrikov2022} I.~Kostrikov, A.~Nair y S.~Levine. Offline Reinforcement Learning with Implicit Q-Learning. \emph{ICLR}, 2022.
+\bibitem{peng2019} X.~B.~Peng et~al. Advantage-Weighted Regression. arXiv:1910.00177, 2019.
+\end{thebibliography}
+
+\end{document}
