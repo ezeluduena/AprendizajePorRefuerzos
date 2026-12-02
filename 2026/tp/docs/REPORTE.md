@@ -1,28 +1,27 @@
 # Decision Transformer e IQL para recomendaciones offline
 
-DiploDatos 2026 · Aprendizaje por Refuerzos · Dataset: Netflix (752 ítems, 8 grupos).
+DiploDatos 2026 ~ Aprendizaje por Refuerzos ~ Dataset: Netflix (752 ítems, 8 grupos).
 
 ## Mapa de la entrega
 
 Los notebooks están numerados en orden de ejecución, desde `2026/tp`. La bitácora (decisiones, verificaciones y uso de IA) está en `DECISIONES.md`.
 
-| Notebook | Qué hace | Consigna | Salidas |
-|---|---|---|---|
-| `01_eda.ipynb` | Exploración de datos: política de registro, grupos y episodios | §1 | — |
-| `02_analisis_local.ipynb` | Líneas base contra el protocolo, cobertura de logs `mixto`, sesgo de `item_mean` (CPU) | §3, §5 | `outputs/analisis_local/` |
-| `03_dt_gpu.ipynb` | DT con logs originales: búsqueda, selección en validación, 3 semillas | §2.1, §2.3 | `outputs/dt_gpu_random/` |
-| `04_dt_gpu_mixto.ipynb` | Igual que 03, con logs `mixto` | §2.1, §5 | `outputs/dt_gpu_mixto/` |
-| `05_IQL_gpu.ipynb` | IQL con logs originales: arquitectura, grilla τ, β, γ, 3 semillas | §2.2, §2.3 | `outputs/iql_gpu_random/` |
-| `06_IQL_gpu_mixto.ipynb` | Igual que 05, con logs `mixto` | §2.2, §5 | `outputs/iql_gpu_mixto/` |
-| `07_experimentos_gpu.ipynb` | γ = 0 frente a γ = 0,9 con 3 semillas, return conditioning, adaptación por paso y test final | §2.2, §3, §4 | `outputs/experimentos_gpu/` |
-| `08_comparacion.ipynb` | Tablas y figuras de este reporte | §3, §4, §5 | `outputs/comparacion/` |
-| `09_entrenar_finales.ipynb` | Receta para reentrenar las configuraciones finales (opcional) | §2.3 | — |
+| Notebook | Qué hace |
+|---|---|
+| `01_eda.ipynb` | Exploración de datos: política de registro, grupos y episodios |
+| `02_analisis_local.ipynb` | Líneas base contra el protocolo, cobertura de logs `mixto`, sesgo de `item_mean` (CPU) |
+| `03_dt_gpu.ipynb` | DT con logs originales: búsqueda, selección en validación, 3 semillas |dt_gpu_random/` |
+| `04_dt_gpu_mixto.ipynb` | Igual que 03, con logs `mixto` |
+| `05_IQL_gpu.ipynb` | IQL con logs originales: arquitectura, grilla τ, β, γ, 3 semillas |` |
+| `06_IQL_gpu_mixto.ipynb` | Igual que 05, con logs `mixto` |
+| `07_experimentos_gpu.ipynb` | γ = 0 frente a γ = 0,9 con 3 semillas, return conditioning, adaptación por paso y test final |
+| `08_comparacion.ipynb` | Tablas y figuras de este reporte |
 
-Los notebooks 03–04 y 05–06 tienen el mismo código; sólo cambia `LOGS = "random"` por `LOGS = "mixto"`.
+Los notebooks 03|04 y 05|06 tienen el mismo código, sólo cambia `LOGS = "random"` por `LOGS = "mixto"`.
 
 ## Resumen
 
-Comparamos dos algoritmos RL offline, un Decision Transformer (DT) e Implicit Q-Learning (IQL) para recomendar 20 ítems por sesión a partir de logs dados, sin interactuar con usuarios. Con logs uniformes, IQL personaliza cuando el grupo del usuario es visible (0,715 a 0,719 de retorno normalizado en test, contra 0,689 del mejor ranking global) y el DT no (0,681). Con grupo oculto ningún modelo alcanza al ranking global. Con logs de un sistema de recomendación previo, el DT es el que más mejora (+0,046) y pasa a ser competitivo. El DT obtiene casi exactamente el retorno que se le pide, hasta el techo de cada grupo. Ningún modelo supera a las líneas base por grupo, que son casi la política óptima para este generador.
+Entrenamos dos métodos de aprendizaje por refuerzo offline, Decision Transformer (DT) e Implicit Q-Learning (IQL), sólo con logs de sistemas de recomendación previos (qué películas mostró y qué nota les pusieron los usuarios), y los evaluamos recomendando sesiones de 20 películas en un simulador, en una escala donde 0 es recomendar al azar y 1 es acertar las 20 favoritas del usuario. Con un historial de recomendaciones al azar y sabiendo a qué tipo de usuario se recomienda, IQL aprende a personalizar (π: 0,715 a Q: 0,719) y supera a recomendarles a todos las películas mejor puntuadas (0,689), mientras que el DT no lo logra (0,681). Con un usuario nuevo, del que no se sabe nada, ninguno de los modelos supera esa estrategia simple. Utilizando el historial de un recomendador anterior que personalizaba mejor, ambos superan con claridad a ese sistema (0,73 contra 0,59), y el DT es el que más gana (+0,046), porque las sesiones exitosas pasan a reflejar una estrategia que puede imitar y no ser sólo azar. Además, cuando se le pide un puntaje total para la sesión, lo cumple casi exactamente hasta el máximo que permite cada tipo de usuario. Ningún modelo supera a las referencias de recomendar lo mejor para cada tipo de usuario, que en estos datos sintéticos están muy cerca de lo óptimo.
 
 ## 1. Problema, datos y MDP
 
@@ -38,17 +37,17 @@ El objetivo es aprender una política de recomendación sólo con logs (RL offli
 
 ## 2. Protocolo
 
-Se usa el protocolo común: 20 recomendaciones sin repetición por usuario; la política puntúa los ítems, el protocolo enmascara los ya mostrados y elige el máximo.
+Se usa el protocolo común: 20 recomendaciones sin repetición por usuario, la política puntúa los ítems, el protocolo evitamostrar reiteradas veces el mismo item y elige el máximo.
 
-- **Métrica principal:** retorno normalizado, (retorno − azar)/(oráculo − azar); 0 es azar y 1 el óptimo. Secundarias: hit rate (rating ≥ 4) y NDCG@10.
-- **Condiciones:** grupo visible, grupo oculto (cold-start) y warm-up de 5 ítems al azar (w5; las métricas cuentan los 15 pasos de la política).
-- **Incertidumbre:** el IC 95 % por usuario mide la variabilidad de evaluación; el desvío entre 3 semillas de entrenamiento, la del entrenamiento. Una diferencia menor que ese desvío no cuenta como mejora.
+- **Métrica principal:** retorno normalizado, (retorno − azar)/(oráculo − azar), 0 es azar y 1 el óptimo. Secundarias: hit rate (rating ≥ 4) y NDCG@10.
+- **Condiciones:** grupo visible, grupo oculto (cold-start) y warm-up de 5 ítems al azar (w5, las métricas cuentan los 15 pasos de la política).
+- **Incertidumbre:** el IC 95 % por usuario mide la variabilidad de evaluación y el desvío entre 3 semillas de entrenamiento la del entrenamiento. Una diferencia menor que ese desvío no cuenta como mejora.
 - **Selección:** todo hiperparámetro, retorno pedido, τ, β y γ se eligió en validación (400 usuarios, catálogo restringido a sus ~112 ítems valorados). Test (catálogo completo, 3 semillas de entrenamiento × 3 de evaluación) se corrió una sola vez. Los números de validación y test no se comparan entre sí.
-- **Líneas base:** `random`; `popularity` (más mostrados); `item_mean` (mejor ranking global); `group_mean` (media del grupo visible); `group_posterior` (infiere el grupo con los ratings, bayesiano). Las dos últimas son casi la política óptima de este generador y funcionan como techo práctico. Reproducen la tabla del protocolo en test con diferencia máxima de 0,005.
+- **Líneas base:** `random`, `popularity` (más mostrados); `item_mean` (mejor ranking global), `group_mean` (media del grupo visible), `group_posterior` (infiere el grupo con los ratings, bayesiano). Las dos últimas son casi la política óptima de este generador y funcionan como techo práctico. Reproducen la tabla del protocolo en test con diferencia máxima de 0,005.
 
 ## 3. Modelos
 
-**DT.** Tres tokens por paso (R̂_t, s_t, a_t) intercalados; s_t suma el embedding del grupo y el rating previo. Tres capas transformer pre-norm con máscara causal. Las logits de a_t salen **de la salida del token s_t** (que ve R̂_≤t, s_≤t, a_<t, pero no a_t), multiplicada por la tabla de embeddings de ítems. Un test (`check_no_leak`) verifica que alterar a_t y todo lo posterior no cambia las logits del paso t. Los ítems ya mostrados se enmascaran en la pérdida y en la política. Al evaluar, R̂_t = objetivo − ratings revelados (incluido el warm-up). Se eligió entre 12 configuraciones **con el protocolo**, no con la pérdida: la cross-entropy de validación (6,58 contra log 752 = 6,62) no ordenaba las configuraciones. Final: d_model 128, 4 cabezas, 3 capas, dropout 0,2, retorno pedido 97 (máximo de train). Dentro de cada corrida, `train_dt` conserva la época de menor cross-entropy de validación, mientras que IQL usa la última época: la configuración se eligió con el protocolo, pero la época del checkpoint del DT se eligió por pérdida. Es una diferencia de criterio declarada.
+**DT.** Tres tokens por paso (R̂_t, s_t, a_t) intercalados, s_t suma el embedding del grupo y el rating previo. Tres capas transformer pre-norm con máscara causal. Las logits de a_t salen **de la salida del token s_t** (que ve R̂_≤t, s_≤t, a_<t, pero no a_t), multiplicada por la tabla de embeddings de ítems. Un test (`check_no_leak`) verifica que alterar a_t y todo lo posterior no cambia las logits del paso t. Los ítems ya mostrados se enmascaran en la pérdida y en la política. Al evaluar, R̂_t = objetivo − ratings revelados (incluido el warm-up). Se eligió entre 12 configuraciones **con el protocolo**, no con la pérdida: la cross-entropy de validación (6,58 contra log 752 = 6,62) no ordenaba las configuraciones. Final: d_model 128, 4 cabezas, 3 capas, dropout 0,2, retorno pedido 97 (máximo de train). Dentro de cada corrida, `train_dt` conserva la época de menor cross-entropy de validación, mientras que IQL usa la última época: la configuración se eligió con el protocolo, pero la época del checkpoint del DT se eligió por pérdida. Es una diferencia de criterio declarada.
 
 **Grupo oculto.** Se comparó entrenar sin dropout de grupo (gd = 0) contra ocultarlo en el 30 % de los episodios (gd = 0,3). La regla fijada de antemano (mejor promedio sobre las 4 condiciones) eligió **gd = 0**, que gana también con grupo oculto (0,550 contra 0,536 en validación). Con gd = 0 el token "desconocido" no se entrena y queda cerca de cero, lo que deja al modelo en un promedio entre grupos; gd = 0,3 quita señal al 30 % de los ejemplos y empeora también con grupo visible (0,564 contra 0,588).
 
@@ -166,9 +165,3 @@ La diferencia de fondo es "imitar las sesiones que salieron bien" frente a "eleg
 - **Datos sintéticos sin efectos de orden.** El valor de la secuencia es sólo informativo. Con saturación o abandono, γ > 0 y el modelado secuencial tendrían más para aprender.
 - **Validación con catálogo restringido.** Sirve para comparar configuraciones, no para estimar el rendimiento de test.
 - **Búsqueda acotada.** Se probaron 12 configuraciones del DT y 8 + 8 de IQL; la grilla de IQL usa una semilla por configuración.
-- **Un solo dataset** (Netflix). El entrenamiento con AMP en GPU no es exactamente determinístico: reentrenar puede mover los resultados en el orden del desvío entre semillas.
-## Referencias
-
-- Chen, L. et al. (2021). *Decision Transformer: Reinforcement Learning via Sequence Modeling.* NeurIPS.
-- Kostrikov, I., Nair, A. y Levine, S. (2022). *Offline Reinforcement Learning with Implicit Q-Learning.* ICLR.
-- Peng, X. B. et al. (2019). *Advantage-Weighted Regression.* arXiv:1910.00177.
